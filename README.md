@@ -75,7 +75,30 @@ La API manda las trazas a [Arize Phoenix](https://arize.com/docs/phoenix) con Op
 
 Phoenix calcula el costo con los tokens y el precio de lista del modelo. Con la clave gratuita ese monto no se cobra.
 
-**Evidencia pendiente**: faltan las capturas de la corrida en `screenshots/`.
+### Resultados de la corrida
+
+Cinco peticiones concurrentes del 26/12/2026, con Redis Cloud gratis (us-east-1) y `gemini-3.5-flash-lite`. Las cinco terminaron en `DONE`.
+
+| Trabajo | Latencia de la traza | Tokens | Costo (USD) |
+|---|---|---|---|
+| `2d2931f6` | 9,78 s | 159 | 0,0002435 |
+| `e19889d9` | 10,84 s | 137 | 0,0001885 |
+| `ab72c5b0` | 8,31 s | 137 | 0,0001885 |
+| `82101a8a` | 8,52 s | 137 | 0,0001885 |
+| `befc2ec6` | 10,83 s | 159 | 0,0002435 |
+
+**p95 en Phoenix: 10,84 s. Costo total: USD 0,00105, unos 0,00021 por ejecución.** Con cinco muestras el p95 coincide con el máximo, así que sirve como referencia y no como una medición fina. Desde el cliente el p95 fue 14,76 s, porque suma la espera en la cola y el polling.
+
+![Latencia p95](screenshots/01-latencia-p95.png)
+![Costo por ejecución](screenshots/02-costo-por-ejecucion.png)
+
+Lo que se ve en las trazas:
+
+- El único nodo que gasta tokens es `finish`, donde está la llamada al modelo. La salida se lleva cerca del 90 % del costo.
+- En la traza más pesada `analyze` tarda 5,8 s aunque sus nodos internos tardan milisegundos. Lo atribuyo a guardar los checkpoints de cada paso en un Redis que está en Virginia. La llamada al modelo tardó entre 1,3 y 4,3 s.
+- La primera corrida falló con `MaxClientsReachedError`: el plan gratis admite 30 conexiones y la API abría sin límite. Por eso ahora los clientes usan un pool acotado con `REDIS_MAX_CONNECTIONS`.
+
+También probé la pausa reiniciando la API con un trabajo en `WAITING_APPROVAL`: al volver conservó el estado y terminó después de aprobarlo. El resto de las capturas está en [`screenshots/`](screenshots/).
 
 ## Pruebas
 

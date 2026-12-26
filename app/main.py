@@ -7,23 +7,31 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI, HTTPException, Request, status
 from langgraph.checkpoint.redis.aio import AsyncRedisSaver
 from pydantic import BaseModel, Field
-from redis.asyncio import Redis
+from redis.asyncio import BlockingConnectionPool, Redis
 
-from app.config import settings
+from app.config import Settings, settings
 from app.observability import close_tracing, init_tracing
 from app.store import approve, enqueue, get_job, initialize_queue
 from app.worker import worker
 from app.workflow import build_workflow
 
 
+def redis_client(config: Settings, **options) -> Redis:
+    """Cliente con conexiones acotadas: si están todas en uso espera, en vez de abrir más."""
+    return Redis.from_pool(BlockingConnectionPool.from_url(
+        config.redis_url, max_connections=config.redis_max_connections, timeout=30, **options
+    ))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     config = settings()
-    redis = Redis.from_url(config.redis_url, decode_responses=True)
+    redis = redis_client(config, decode_responses=True)
+    checkpoint_redis = redis_client(config)
     await redis.ping()
     await initialize_queue(redis)
     tracing = init_tracing(config)
-    async with AsyncRedisSaver.from_conn_string(config.redis_url) as saver:
+    async with AsyncRedisSaver.from_conn_string(redis_client=checkpoint_redis) as saver:
         await saver.asetup()
         app.state.redis = redis
         workflow = build_workflow(saver, config)
@@ -35,6 +43,7 @@ async def lifespan(app: FastAPI):
             with suppress(asyncio.CancelledError):
                 await consumer
             await redis.aclose()
+            await checkpoint_redis.aclose()
             await asyncio.to_thread(close_tracing, tracing)
 
 
