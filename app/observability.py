@@ -1,23 +1,32 @@
-from contextlib import contextmanager
-from functools import lru_cache
-
-from langsmith import Client, tracing_context
+from openinference.instrumentation import using_attributes
+from openinference.instrumentation.langchain import LangChainInstrumentor
+from phoenix.otel import register
 
 from app.config import Settings
 
 
-@lru_cache
-def tracing_client(api_key: str):
-    return Client(api_key=api_key)
+def init_tracing(config: Settings):
+    """Instrumenta LangChain y LangGraph: cada nodo y cada llamada al LLM sale como span."""
+    if not config.phoenix_collector_endpoint:
+        return None
+    provider = register(
+        endpoint=config.phoenix_collector_endpoint,
+        project_name=config.phoenix_project_name,
+        batch=True,
+        set_global_tracer_provider=False,
+        verbose=False,
+    )
+    LangChainInstrumentor().instrument(tracer_provider=provider)
+    return provider
 
 
-@contextmanager
-def trace_job(config: Settings, job_id: str):
-    enabled = config.langsmith_tracing and bool(config.langsmith_api_key)
-    with tracing_context(
-        enabled=enabled,
-        client=tracing_client(config.langsmith_api_key) if enabled else None,
-        project_name=config.langsmith_project,
-        metadata={"thread_id": job_id, "job_id": job_id},
-    ):
-        yield
+def close_tracing(provider):
+    """Envía los spans que quedaron en memoria antes de apagar la API."""
+    if provider is not None:
+        LangChainInstrumentor().uninstrument()
+        provider.shutdown()
+
+
+def trace_job(job_id: str):
+    # La sesión agrupa las dos trazas de un trabajo con aprobación: antes y después de la pausa.
+    return using_attributes(session_id=job_id, metadata={"job_id": job_id})

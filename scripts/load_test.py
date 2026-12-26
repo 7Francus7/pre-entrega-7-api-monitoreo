@@ -33,7 +33,7 @@ async def main():
         times = await asyncio.gather(*(run(i) for i in range(1, 6)))
         p95 = sorted(times)[math.ceil(0.95 * len(times)) - 1]
         print(f"p95 cliente (5 trabajos, rango más cercano): {p95:.3f}s")
-        print("Consultá el p95 de las trazas y el costo en LangSmith.")
+        print("Consultá el p95 de las trazas y el costo en Phoenix (http://localhost:6006).")
 
 
 if __name__ == "__main__":

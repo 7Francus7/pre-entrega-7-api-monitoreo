@@ -1,3 +1,3 @@
-# Evidencia del dashboard pendiente
+# Capturas del dashboard
 
-No hay capturas reales incluidas. Para obtenerlas, configurá LangSmith y el modelo según el README principal, ejecutá las cinco solicitudes concurrentes y guardá aquí las capturas del dashboard y de una traza expandida.
+Pendientes: van las trazas, el costo por ejecución y la latencia p95 de las cinco peticiones concurrentes en Phoenix.

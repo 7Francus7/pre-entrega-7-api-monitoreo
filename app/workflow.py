@@ -1,6 +1,6 @@
 from typing import Literal
 
-from langchain_openai import ChatOpenAI
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.graph import END, START, StateGraph
 from typing_extensions import TypedDict
 
@@ -31,13 +31,13 @@ def build_workflow(checkpointer, config: Settings):
     async def finish(state: JobState):
         summary = state["report"]
         if config.enable_llm and state["completed"]:
-            model = ChatOpenAI(model=config.openai_model, api_key=config.openai_api_key,
-                               temperature=0, max_tokens=160, timeout=30)
+            model = ChatGoogleGenerativeAI(model=config.gemini_model, api_key=config.google_api_key,
+                                           max_output_tokens=1024, timeout=30)
             response = await model.ainvoke([
                 ("system", "Resumí en español el informe. Conservá todas las cifras."),
                 ("human", state["report"]),
             ])
-            summary = response.content
+            summary = response.text
         return {"summary": summary, "published": False}
 
     def after_approval(state: JobState) -> Literal["publish", "reject"]:

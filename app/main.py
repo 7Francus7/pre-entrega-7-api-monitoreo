@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from app.config import settings
+from app.observability import close_tracing, init_tracing
 from app.store import approve, enqueue, get_job, initialize_queue
 from app.worker import worker
 from app.workflow import build_workflow
@@ -21,6 +22,7 @@ async def lifespan(app: FastAPI):
     redis = Redis.from_url(config.redis_url, decode_responses=True)
     await redis.ping()
     await initialize_queue(redis)
+    tracing = init_tracing(config)
     async with AsyncRedisSaver.from_conn_string(config.redis_url) as saver:
         await saver.asetup()
         app.state.redis = redis
@@ -33,6 +35,7 @@ async def lifespan(app: FastAPI):
             with suppress(asyncio.CancelledError):
                 await consumer
             await redis.aclose()
+            await asyncio.to_thread(close_tracing, tracing)
 
 
 app = FastAPI(title="API de análisis multiagente", lifespan=lifespan)

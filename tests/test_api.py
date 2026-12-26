@@ -2,10 +2,12 @@ import asyncio
 import json
 import unittest
 from contextlib import suppress
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
+from fakeredis import FakeServer
 from fakeredis.aioredis import FakeRedis
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -14,6 +16,24 @@ from app.main import app
 from app.store import initialize_queue
 from app.worker import execute, worker
 from app.workflow import build_workflow
+
+
+class SlowWorkflow:
+    """Grafo falso que cuenta cuántos trabajos corren a la vez."""
+
+    def __init__(self, delay=0.2):
+        self.delay = delay
+        self.active = self.peak = 0
+
+    async def aget_state(self, thread):
+        return SimpleNamespace(values={}, next=(), tasks=())
+
+    async def ainvoke(self, payload, thread):
+        self.active += 1
+        self.peak = max(self.peak, self.active)
+        await asyncio.sleep(self.delay)
+        self.active -= 1
+        return {"summary": "ok"}
 
 
 class ApiTests(unittest.IsolatedAsyncioTestCase):
@@ -89,3 +109,31 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             self.consumer = asyncio.create_task(worker(self.redis, self.workflow, self.config))
             job = await self.wait_for(job_id, {"FAILED"})
         self.assertEqual(job["status"], "FAILED")
+
+    async def use_worker(self, workflow, limit, fresh=True):
+        """Arranca otro worker; fresh=True usa además una cola vacía."""
+        self.consumer.cancel()
+        with suppress(asyncio.CancelledError):
+            await self.consumer
+        if fresh:
+            await self.redis.aclose()
+            self.redis = app.state.redis = FakeRedis(server=FakeServer(), decode_responses=True)
+            await initialize_queue(self.redis)
+        config = Settings(_env_file=None, worker_concurrency=limit)
+        self.consumer = asyncio.create_task(worker(self.redis, workflow, config))
+
+    async def test_jobs_overlap_up_to_limit(self):
+        for limit in (5, 2):
+            workflow = SlowWorkflow()
+            await self.use_worker(workflow, limit)
+            ids = await asyncio.gather(*(self.submit() for _ in range(5)))
+            await asyncio.gather(*(self.wait_for(i, {"DONE"}) for i in ids))
+            self.assertEqual(workflow.peak, limit)
+
+    async def test_pending_jobs_recovered_after_restart(self):
+        # Con los tres lugares ocupados se corta el worker: los mensajes quedan sin confirmar.
+        await self.use_worker(SlowWorkflow(delay=60), 3)
+        ids = await asyncio.gather(*(self.submit() for _ in range(3)))
+        await asyncio.gather(*(self.wait_for(i, {"RUNNING"}) for i in ids))
+        await self.use_worker(SlowWorkflow(), 3, fresh=False)
+        await asyncio.gather(*(self.wait_for(i, {"DONE"}) for i in ids))
